@@ -1,0 +1,52 @@
+module TopModule (
+  input clk,
+  input [7:0] in,
+  input reset,
+  output [23:0] out_bytes,
+  output done
+);
+
+  // ---------------------------------------------------------------
+  // FSM: locate message boundaries
+  // ---------------------------------------------------------------
+  localparam [1:0] BYTE1 = 2'd0,   // hunting: current byte is byte 1 only if in[3]==1
+                   BYTE2 = 2'd1,   // current byte is byte 2 (unconditional)
+                   BYTE3 = 2'd2,   // current byte is byte 3 (unconditional)
+                   DONE  = 2'd3;   // one-cycle "message complete" state
+
+  reg [1:0] state, next_state;
+
+  always @(*) begin
+    case (state)
+      BYTE1:   next_state = in[3] ? BYTE2 : BYTE1;
+      BYTE2:   next_state = BYTE3;
+      BYTE3:   next_state = DONE;
+      DONE:    next_state = in[3] ? BYTE2 : BYTE1; // byte on the bus during the done
+                                                   // cycle may be byte 1 of the NEXT message
+      default: next_state = BYTE1;
+    endcase
+  end
+
+  always @(posedge clk) begin      // synchronous, active-high reset
+    if (reset) state <= BYTE1;
+    else       state <= next_state;
+  end
+
+  // Moore output: the edge that samples byte 3 also moves the FSM into DONE,
+  // so done is high exactly during the cycle after byte 3 was received.
+  assign done = (state == DONE);
+
+  // ---------------------------------------------------------------
+  // Datapath: free-running 3-byte shift register (no enable needed)
+  // ---------------------------------------------------------------
+  reg [23:0] shift;
+
+  always @(posedge clk)
+    shift <= {shift[15:0], in};    // capture every incoming byte, every cycle
+
+  // Whenever the FSM lands in DONE, the last three captures are exactly
+  // {byte1, byte2, byte3}. At all other times out_bytes is don't-care,
+  // which the spec explicitly allows.
+  assign out_bytes = shift;
+
+endmodule
